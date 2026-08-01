@@ -1,0 +1,17 @@
+[project]
+name = "fasterreid-onnx-export"
+version = "0.1.0"
+description = "Reproducible ONNX export environment for FasterReID"
+requires-python = "==3.11.*"
+dependencies = [
+    "numpy==2.2.6",
+    "onnx==1.22.0",
+    "onnxruntime-gpu==1.26.0",
+    "onnxsim==0.6.5",
+    "onnxslim==0.1.94",
+    "torch==2.9.0",
+    "yacs==0.1.8",
+]
+
+[tool.uv]
+package = false

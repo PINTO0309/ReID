@@ -42,6 +42,107 @@ Then run the file "./run/inference.sh".
 
 Note that this file can be used for the evaluation of both ReID task and classification. As for evaluation on Cifar100 and ImageNet,  run the file "./run/infer_cifar.sh" and "./infer_imagenet.sh" respectively. Specially, it need to change a according FBLNeck for ImageNet by using it in "./model/head/imagenet_bl_neck.py", where the FBLNeck is simplified without fine-grained part.  Therefore, you can change it in "./model/heads/__ init __ .py" easily.
 
+### Export a pretrained ReID CDNet to ONNX
+
+The export environment is managed by `uv` and `.venv`. Python 3.11 is required
+because `onnxruntime-gpu==1.26.0` does not publish a Python 3.10 wheel. Create the
+locked environment from the repository root:
+
+```bash
+uv sync --locked
+```
+
+The important deployment packages are fixed to these exact versions in
+`pyproject.toml` and all transitive versions are recorded in `uv.lock`:
+
+```text
+onnx==1.22.0
+onnxruntime-gpu==1.26.0
+onnxsim==0.6.5
+onnxslim==0.1.94
+```
+
+Select `msmt17`, `dukemtmc`, or `market1501` with `--dataset`. The exporter uses
+`FasterReID/inference/<dataset>/cdnet_top2_pretrained.pth` by default, constructs
+the model with the selected dataset, and infers the class count from the
+checkpoint. `msmt17` is the default when `--dataset` is omitted.
+
+The following command exports a paired fixed batch-1 model and symbolic
+`N`-batch model for the default `256x128` input resolution and opset 17:
+
+```bash
+uv run python FasterReID/tools/export_onnx.py --dataset msmt17
+```
+
+Use the same entry point for DukeMTMC-reID and Market1501:
+
+```bash
+uv run python FasterReID/tools/export_onnx.py --dataset dukemtmc
+uv run python FasterReID/tools/export_onnx.py --dataset market1501
+```
+
+Pass `--checkpoint PATH` to override the dataset-specific default checkpoint.
+The bundled Market1501 checkpoint contains six legacy `base.conv1x1.*` values
+that are absent from the current forward graph; the exporter permits only these
+verified extra keys while still rejecting missing parameters, shape mismatches,
+and any other unexpected keys.
+
+Pass one or more `HEIGHTxWIDTH` values to export separate fixed-resolution
+model pairs. For example:
+
+```bash
+uv run python FasterReID/tools/export_onnx.py \
+  --dataset msmt17 --input-size 256x128 192x96 128x64
+```
+
+This creates the following files next to the checkpoint:
+
+```text
+cdnet_top2_pretrained_msmt17_1x3x256x128_opset17.onnx
+cdnet_top2_pretrained_msmt17_Nx3x256x128_opset17.onnx
+cdnet_top2_pretrained_msmt17_1x3x192x96_opset17.onnx
+cdnet_top2_pretrained_msmt17_Nx3x192x96_opset17.onnx
+cdnet_top2_pretrained_msmt17_1x3x128x64_opset17.onnx
+cdnet_top2_pretrained_msmt17_Nx3x128x64_opset17.onnx
+```
+
+Use `--opset` to select a different opset supported by the installed PyTorch
+exporter:
+
+```bash
+uv run python FasterReID/tools/export_onnx.py \
+  --dataset msmt17 --input-size 256x128 --opset 18
+```
+
+The fixed graph is exported and simplified first. Its batch-dependent Reshape
+targets are made fully explicit, and only this finalized graph is used to derive
+the symbolic `N` graph. The completed `N` graph is simplified with `onnxsim`
+again, receives complete ValueInfo with the canonical `N` symbol, and is checked
+against PyTorch at batch sizes 1 and 2. Destinations are replaced only after all
+requested resolutions pass. There is no option to skip `onnxsim`.
+
+Both interfaces are NCHW, RGB, and float32. The fixed model has input/output
+shapes `[1, 3, HEIGHT, WIDTH]` and `[1, 768]`; the `Nx3x...` model has
+`[N, 3, HEIGHT, WIDTH]` and `[N, 768]`. Scale image values to `[0, 1]`, then
+normalize them with mean `[0.485, 0.456, 0.406]` and standard deviation
+`[0.229, 0.224, 0.225]`. The embeddings are not L2-normalized.
+
+A minimal symbolic-batch inference example is:
+
+```python
+import numpy as np
+import onnxruntime as ort
+
+session = ort.InferenceSession(
+    "FasterReID/inference/msmt17/"
+    "cdnet_top2_pretrained_msmt17_Nx3x256x128_opset17.onnx",
+    providers=["CUDAExecutionProvider", "CPUExecutionProvider"],
+)
+images = np.zeros((4, 3, 256, 128), dtype=np.float32)  # normalized RGB input
+embeddings = session.run(["embeddings"], {"images": images})[0]
+assert embeddings.shape == (4, 768)
+```
+
 ### Training
 
 - top-k sample search 
@@ -112,6 +213,3 @@ Note that this file can be used for the evaluation of both ReID task and classif
   ```
 
   Other modifications can be made according the need. 
-
-
-

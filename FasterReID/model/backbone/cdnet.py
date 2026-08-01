@@ -5,6 +5,7 @@ import torch
 import sys 
 # sys.path.append(root) 
 import json  
+from pathlib import Path
 
 from factory.cdnet_sample_topk_search import * 
 # from config import cfg 
@@ -42,9 +43,11 @@ class CDNetwork(nn.Module):
 			self.stem = StdStem(3, self.planes[0], kernel_size = 7, stride = 2, padding = 3)
 
 		# read the genotype 
-		# self.genotype_file = cfg.OUTPUT.DIRS + self.genotype
-		# "../" is relative to main process(*.sh)
-		self.genotype_file = "../geno/" + self.genotype 
+		# Resolve from the project tree so callers do not have to run from ./main.
+		genotype_path = Path(self.genotype)
+		if not genotype_path.is_absolute():
+			genotype_path = Path(__file__).resolve().parents[2] / "geno" / genotype_path
+		self.genotype_file = str(genotype_path)
 
 		with open(self.genotype_file, 'r') as f:
 			self.geno = json.load(f)
